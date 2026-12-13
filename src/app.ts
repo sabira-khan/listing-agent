@@ -18,7 +18,10 @@ export interface AppDeps {
   directory: PlotDirectory
   client: Anthropic
   publishers: Publisher[]
+  fetch?: typeof fetch
 }
+
+export type Decision = 'publish' | 'ignore'
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 const STOP_WORDS = ['stop', 'unsubscribe', 'إيقاف', 'ايقاف']
@@ -64,6 +67,47 @@ export async function requestApproval(listing: Listing, deps: AppDeps) {
       ]
     })
   }
+  await notifyApprovalWebhook(listing, deps)
+}
+
+async function notifyApprovalWebhook(listing: Listing, deps: AppDeps) {
+  const { config, store } = deps
+  if (!config.approvalWebhookUrl) return
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (config.approvalWebhookSecret) headers['X-Listing-Agent-Secret'] = config.approvalWebhookSecret
+  const body = {
+    code: listing.code,
+    plot: listing.plot,
+    phase: listing.phase,
+    areaM2: listing.areaM2,
+    frontageM: listing.frontageM,
+    price: listing.price,
+    currency: config.currency,
+    summary: summary(listing, config.currency),
+    previewUrl: `${config.publicBaseUrl}/admin/ad/${listing.code}/square.png`
+  }
+  try {
+    const res = await (deps.fetch ?? fetch)(config.approvalWebhookUrl, { method: 'POST', headers, body: JSON.stringify(body) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    store.log('system', 'approval_requested', listing.code, 'webhook')
+  } catch (err) {
+    store.log('system', 'approval_webhook_failed', listing.code, (err as Error).message)
+  }
+}
+
+export async function decideListing(code: string, decision: Decision, actor: string, deps: AppDeps): Promise<{ status: number; text: string }> {
+  const { store, channel, config } = deps
+  const listing = store.getListing(code)
+  if (!listing) return { status: 404, text: `Listing ${code} was not found.` }
+  if (listing.status !== 'pending') return { status: 409, text: `${code} is already ${listing.status}.` }
+  if (decision === 'publish') {
+    await publish(listing, actor, deps, config.ownerPhones)
+    return { status: 200, text: `${code} is published.` }
+  }
+  store.updateListing(code, { status: 'ignored' })
+  store.log(actor, 'ignored', code)
+  for (const owner of config.ownerPhones) await channel.send(owner, { kind: 'text', text: `${code} ignored by ${actor}.` })
+  return { status: 200, text: `${code} ignored.` }
 }
 
 async function handleSubmission(message: Inbound, deps: AppDeps) {
@@ -105,6 +149,10 @@ async function handleOwnerCommand(message: Inbound, deps: AppDeps): Promise<bool
     const listing = store.getListing(code)
     if (!listing) {
       await channel.send(owner, { kind: 'text', text: `Listing ${code} was not found.` })
+      return true
+    }
+    if ((action === 'publish' || action === 'ignore') && listing.status !== 'pending') {
+      await channel.send(owner, { kind: 'text', text: `${code} is already ${listing.status}.` })
       return true
     }
     if (action === 'publish') return publish(listing, owner, deps).then(() => true)
@@ -204,7 +252,7 @@ export function parseAmount(text: string): number | null {
   return value >= 1000 ? value : null
 }
 
-async function publish(listing: Listing, owner: string, deps: AppDeps) {
+async function publish(listing: Listing, owner: string, deps: AppDeps, recipients: string[] = [owner]) {
   const { store, channel, config } = deps
   const current = store.updateListing(listing.code, { status: 'published' })
   const images = renderAllAds(current, deps.directory, brand(config))
@@ -223,11 +271,11 @@ async function publish(listing: Listing, owner: string, deps: AppDeps) {
   const audience = store.segment(current)
   const lines = [`${current.code} is published.`, ...results]
   if (!audience.length) {
-    await channel.send(owner, { kind: 'text', text: [...lines, 'No opted-in customers match this plot yet.'].join('\n') })
+    for (const to of recipients) await channel.send(to, { kind: 'text', text: [...lines, 'No opted-in customers match this plot yet.'].join('\n') })
     return
   }
   const cost = audience.length * config.messageCost
-  await channel.send(owner, {
+  for (const to of recipients) await channel.send(to, {
     kind: 'buttons',
     text: [...lines, `${audience.length} opted-in ${audience.length === 1 ? 'customer matches' : 'customers match'} its price and phase. Sending costs about ${cost.toFixed(2)} USD.`].join('\n'),
     buttons: [

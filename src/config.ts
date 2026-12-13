@@ -12,6 +12,8 @@ export interface Config {
   districtPath: string
   publicBaseUrl: string
   adminPassword: string
+  approvalWebhookUrl: string
+  approvalWebhookSecret: string
   messageCost: number
   templateLanguage: string
   listingTemplate: string
@@ -51,6 +53,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     districtPath: env.DISTRICT_PATH || 'data/sample-district.geojson',
     publicBaseUrl: (env.PUBLIC_BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
     adminPassword: env.ADMIN_PASSWORD || '',
+    approvalWebhookUrl: env.APPROVAL_WEBHOOK_URL || '',
+    approvalWebhookSecret: env.APPROVAL_WEBHOOK_SECRET || '',
     messageCost: Number(env.MESSAGE_COST) || 0.017,
     templateLanguage: env.TEMPLATE_LANGUAGE || 'en',
     listingTemplate: env.LISTING_TEMPLATE || 'new_listing',

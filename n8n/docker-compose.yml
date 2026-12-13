@@ -1,0 +1,28 @@
+services:
+  n8n:
+    image: n8nio/n8n:3.5.6
+    ports:
+      - "5678:5678"
+    environment:
+      GENERIC_TIMEZONE: ${TIMEZONE:-Asia/Kuwait}
+      TZ: ${TIMEZONE:-Asia/Kuwait}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_WEBHOOK_URL: ${N8N_PUBLIC_URL:-http://localhost:5678/}
+      LISTING_AGENT_URL: ${LISTING_AGENT_URL:-http://host.docker.internal:3000}
+      APPROVER_EMAIL: ${APPROVER_EMAIL:-manager@example.com}
+      APPROVAL_FROM_EMAIL: ${APPROVAL_FROM_EMAIL:-listings@example.com}
+      APPROVER_WHATSAPP: ${APPROVER_WHATSAPP:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "8025:8025"
+
+volumes:
+  n8n_data:
