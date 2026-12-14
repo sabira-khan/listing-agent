@@ -196,3 +196,67 @@ test('looking up a sold plot by number says it was sold', async () => {
   const result = JSON.parse(String((requests[1].messages.at(-1)!.content as { content: string }[])[0].content))
   assert.deepEqual(result, { code: 'L-0010', available: false, note: 'This plot has been sold.' })
 })
+
+test('a new listing is posted to the approval webhook without the owner details', async () => {
+  const { deps, store } = makeApp(intake({ plot: '2561', price: 310000, ownerName: 'Walid', ownerPhone: '+1 555 0150', notes: 'call after 5' }))
+  const calls: { url: string; init: RequestInit }[] = []
+  deps.config.approvalWebhookUrl = 'http://n8n.test/webhook/listing-approval'
+  deps.config.approvalWebhookSecret = 'hook-secret'
+  deps.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    return new Response('ok')
+  }) as typeof fetch
+  await handleInbound(text(STAFF, 'Plot 2561 for sale, 310k, owner Walid +1 555 0150'), deps)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, 'http://n8n.test/webhook/listing-approval')
+  assert.equal((calls[0].init.headers as Record<string, string>)['X-Listing-Agent-Secret'], 'hook-secret')
+  const payload = JSON.parse(String(calls[0].init.body))
+  assert.equal(payload.code, 'L-0015')
+  assert.equal(payload.price, 310000)
+  assert.match(payload.previewUrl, /\/admin\/ad\/L-0015\/square\.png$/)
+  assert.doesNotMatch(JSON.stringify(payload), /Walid|0150|call after/)
+  assert.ok(store.events().some(a => a.action === 'approval_requested' && a.listingCode === 'L-0015'))
+})
+
+test('a failing approval webhook is logged and does not block the WhatsApp approval', async () => {
+  const { deps, store, channel } = makeApp(intake({ plot: '2561', price: 310000 }))
+  deps.config.approvalWebhookUrl = 'http://n8n.test/webhook/listing-approval'
+  deps.fetch = (async () => new Response('down', { status: 503 })) as unknown as typeof fetch
+  await handleInbound(text(STAFF, 'plot 2561 310k'), deps)
+  assert.equal(channel.to(OWNER)[0].kind, 'buttons')
+  assert.ok(store.events().some(a => a.action === 'approval_webhook_failed' && a.detail === 'HTTP 503'))
+})
+
+test('an approval workflow can publish or ignore a pending listing once', async () => {
+  const { deps, store, channel, publisher } = makeApp(intake({ plot: '2561', price: 210000 }))
+  deps.config.adminPassword = 'pw'
+  await handleInbound(text(STAFF, 'plot 2561 210k'), deps)
+  channel.clear()
+  const server = createServer(createHandler(deps))
+  await new Promise<void>(resolve => server.listen(0, resolve))
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`
+  const auth = { Authorization: `Basic ${Buffer.from('n8n:pw').toString('base64')}` }
+  try {
+    assert.equal((await fetch(`${base}/listings/L-0015/publish`, { method: 'POST' })).status, 401)
+    assert.equal((await fetch(`${base}/listings/L-0015/publish`, { method: 'POST', headers: auth, body: '{bad' })).status, 400)
+    const res = await fetch(`${base}/listings/L-0015/publish`, { method: 'POST', headers: auth, body: JSON.stringify({ by: 'manager@example.com' }) })
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { code: 'L-0015', message: 'L-0015 is published.' })
+    assert.equal(store.getListing('L-0015')?.status, 'published')
+    assert.equal(publisher.published.length, 1)
+    assert.ok(store.events().some(a => a.action === 'published' && a.actor === 'approval:manager@example.com'))
+    assert.match((channel.to(OWNER)[0] as { text: string }).text, /L-0015 is published/)
+
+    const again = await fetch(`${base}/listings/L-0015/ignore`, { method: 'POST', headers: auth })
+    assert.equal(again.status, 409)
+    assert.equal(store.getListing('L-0015')?.status, 'published')
+    assert.equal((await fetch(`${base}/listings/L-9999/publish`, { method: 'POST', headers: auth })).status, 404)
+
+    channel.clear()
+    await handleInbound(text(OWNER, 'Publish', 'publish:L-0015'), deps)
+    assert.equal(publisher.published.length, 1)
+    assert.match((channel.to(OWNER)[0] as { text: string }).text, /already published/)
+  } finally {
+    server.close()
+  }
+})

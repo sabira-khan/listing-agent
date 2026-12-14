@@ -13,6 +13,7 @@
     "intake": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/intake.ts",
     "chat": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/chat.ts",
     "demo": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/demo.ts",
+    "approval-demo": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/approval-demo.ts",
     "report": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/report.ts",
     "followups": "tsx --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/followups.ts",
     "district": "tsx scripts/make-district.ts",

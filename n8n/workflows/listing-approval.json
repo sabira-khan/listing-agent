@@ -1,0 +1,332 @@
+{
+  "id": "LstApprovalFlow1",
+  "name": "Listing approval",
+  "active": false,
+  "nodes": [
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000001",
+      "name": "New listing",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "3b6f0c0e-5d1a-4c47-9a53-6a1f2c9e0a01",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "listing-approval",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LaHookSecret0001",
+          "name": "Listing agent webhook secret"
+        }
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000002",
+      "name": "Email the approver",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.APPROVAL_FROM_EMAIL }}",
+        "toEmail": "={{ $env.APPROVER_EMAIL }}",
+        "subject": "=Approve listing {{ $('New listing').item.json.body.code }}",
+        "emailFormat": "html",
+        "html": "=<p>A new listing is waiting for approval.</p><p><strong>{{ $('New listing').item.json.body.summary }}</strong></p><p><a href=\"{{ $('New listing').item.json.body.previewUrl }}\">Preview the ad</a> (needs the dashboard password).</p><p><a href=\"{{ $execution.resumeFormUrl }}\">Open the approval form</a> to publish or ignore it. The link expires in 48 hours.</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LaSmtpAccount001",
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000003",
+      "name": "WhatsApp configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $env.APPROVER_WHATSAPP }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000004",
+      "name": "WhatsApp the approver",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -120
+      ],
+      "parameters": {
+        "from": "={{ $env.TWILIO_WHATSAPP_FROM }}",
+        "to": "={{ $env.APPROVER_WHATSAPP }}",
+        "toWhatsapp": true,
+        "message": "=New listing waiting for approval: {{ $('New listing').item.json.body.summary }}\nApprove or ignore it here: {{ $execution.resumeFormUrl }}",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "LaTwilioAcct0001",
+          "name": "Twilio"
+        }
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000005",
+      "name": "Wait for decision",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "webhookId": "3b6f0c0e-5d1a-4c47-9a53-6a1f2c9e0a02",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "=Listing {{ $('New listing').item.json.body.code }}",
+        "formDescription": "={{ $('New listing').item.json.body.summary }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Publish"
+                  },
+                  {
+                    "option": "Ignore"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 48,
+        "resumeUnit": "hours",
+        "options": {}
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000006",
+      "name": "Decided?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.Decision }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000007",
+      "name": "Send decision to listing agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        -120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LISTING_AGENT_URL }}/listings/{{ $('New listing').item.json.body.code }}/{{ $json.Decision.toLowerCase() }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ by: $env.APPROVER_EMAIL }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "LaAdminBasic0001",
+          "name": "Listing agent admin"
+        }
+      }
+    },
+    {
+      "id": "9f1c2a10-0001-4a7e-9c11-000000000008",
+      "name": "Email that it expired",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1440,
+        120
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.APPROVAL_FROM_EMAIL }}",
+        "toEmail": "={{ $env.APPROVER_EMAIL }}",
+        "subject": "=Listing {{ $('New listing').item.json.body.code }} was not approved",
+        "emailFormat": "text",
+        "text": "=No decision was made on {{ $('New listing').item.json.body.summary }} within 48 hours. It is still pending, and the office owner can publish or ignore it on WhatsApp.",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LaSmtpAccount001",
+          "name": "SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "New listing": {
+      "main": [
+        [
+          {
+            "node": "Email the approver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email the approver": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp configured?": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp the approver",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp the approver": {
+      "main": [
+        [
+          {
+            "node": "Wait for decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for decision": {
+      "main": [
+        [
+          {
+            "node": "Decided?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decided?": {
+      "main": [
+        [
+          {
+            "node": "Send decision to listing agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email that it expired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

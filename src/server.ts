@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
 import { AD_SIZES, renderAdPng, type AdSize } from './ad'
-import { brand, handleInbound, sendMonthlyReport, type AppDeps } from './app'
+import { brand, decideListing, handleInbound, sendMonthlyReport, type AppDeps, type Decision } from './app'
 import { loadConfig, type Config } from './config'
 import { renderDashboard } from './dashboard'
 import { GeoJsonDistrict } from './district'
@@ -101,6 +101,20 @@ export function createHandler(deps: AppDeps) {
       if (url.pathname === '/tasks/report' && req.method === 'POST') {
         if (!authorized(req, config.adminPassword)) return send(res, 401, 'Unauthorized')
         return send(res, 200, await sendMonthlyReport(deps))
+      }
+      const decision = url.pathname.match(/^\/listings\/(L-\d+)\/(publish|ignore)$/)
+      if (decision && req.method === 'POST') {
+        if (!authorized(req, config.adminPassword)) return send(res, 401, 'Unauthorized')
+        let body: { by?: unknown }
+        try {
+          const raw = (await readBody(req)).toString('utf8')
+          body = raw ? JSON.parse(raw) : {}
+        } catch {
+          return send(res, 400, 'Invalid JSON')
+        }
+        const by = String(body.by ?? '').trim().slice(0, 80)
+        const result = await decideListing(decision[1], decision[2] as Decision, by ? `approval:${by}` : 'approval', deps)
+        return send(res, result.status, JSON.stringify({ code: decision[1], message: result.text }), 'application/json')
       }
       if (url.pathname === '/health') return send(res, 200, 'ok')
       return send(res, 404, 'Not found')

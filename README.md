@@ -55,6 +55,31 @@ instagram: 2 enquiries, 1 leads, 30.00 USD, 30.00 USD per lead
 broadcast: 1 enquiries, 0 leads, 0.05 USD, no leads
 ```
 
+## Approval by email with n8n
+
+Owners approve listings on WhatsApp. An office can also send each new listing through an [n8n](https://n8n.io) workflow, so a manager approves it from email, and from WhatsApp through Twilio when that is configured.
+
+```
+new pending listing
+  -> POST to APPROVAL_WEBHOOK_URL (plot, phase, area, price, preview link; never owner details)
+  -> n8n emails the approver a signed link to a Publish / Ignore form
+  -> n8n waits up to 48 hours
+  -> POST /listings/<code>/publish or /ignore on the listing agent, with the dashboard password
+  -> no answer in 48 hours: n8n emails that the listing is still pending
+```
+
+The first decision wins. A listing that was already published or ignored, from WhatsApp or the form, returns `409` and is not published twice.
+
+`n8n/` has a Docker Compose file that runs n8n 3.5.6 with [Mailpit](https://mailpit.axllent.org) as a local mailbox, the workflow, and a setup script that loads the credentials and publishes the workflow:
+
+```
+cp n8n/.env.example n8n/.env
+./n8n/setup.sh
+APPROVAL_WEBHOOK_URL=http://localhost:5678/webhook/listing-approval APPROVAL_WEBHOOK_SECRET=... ADMIN_PASSWORD=... npm run approval-demo
+```
+
+`npm run approval-demo` creates a sample listing, sends it to n8n and prints WhatsApp messages to the terminal instead of sending them. Open Mailpit at `http://localhost:8025`, follow the link in the email and choose Publish. To use real email, point `SMTP_HOST` and the other `SMTP_*` values at your mail provider. For WhatsApp, set `APPROVER_WHATSAPP`, `TWILIO_WHATSAPP_FROM` and the Twilio credentials.
+
 ## Guardrails
 
 The red lines are enforced in code where possible, not only in the prompt:
@@ -157,7 +182,8 @@ For Instagram and Facebook publishing, set `META_ACCESS_TOKEN` with `INSTAGRAM_U
 | `WHATSAPP_DISPLAY_NUMBER` | The public WhatsApp number used in tracked ad links |
 | `MESSAGE_COST`, `SPEND_CURRENCY` | Cost per template message, and the currency for spend and reports |
 | `META_ACCESS_TOKEN`, `INSTAGRAM_USER_ID`, `FACEBOOK_PAGE_ID` | Optional social publishing |
-| `PUBLIC_BASE_URL`, `ADMIN_PASSWORD` | Public URL for images, password for the dashboard |
+| `PUBLIC_BASE_URL`, `ADMIN_PASSWORD` | Public URL for images, password for the dashboard and the approval endpoints |
+| `APPROVAL_WEBHOOK_URL`, `APPROVAL_WEBHOOK_SECRET` | Optional approval workflow, for example in n8n. The secret is sent as `X-Listing-Agent-Secret` |
 | `DB_PATH`, `DISTRICT_PATH`, `FONT_FILES` | Storage, plot map and fonts for ad rendering |
 
 ## Limits
